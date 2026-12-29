@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aaja</title>
+<meta name="theme-color" content="#23286B">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Aaja">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1 id="date"></h1>
+    <button class="quiet" id="openSettings">Settings</button>
+  </header>
+  <p id="streak"></p>
+  <nav aria-label="Pages">
+    <a href="#tasks">Tasks</a>
+    <a href="#evening">Tonight</a>
+    <a href="#week">Week</a>
+  </nav>
+  <div id="timer"></div>
+
+  <div id="page-tasks">
+
+  <form id="composer" class="composer">
+    <label for="input" class="hidden">New tasks</label>
+    <textarea id="input" rows="2" placeholder="Call Ram tomorrow at 10, finish the report by Friday, buy milk"></textarea>
+    <div class="composer-row">
+      <span id="hint">Write it however it comes out. Each thing becomes its own task.</span>
+      <button class="main-button" id="addButton">Add tasks</button>
+    </div>
+  </form>
+
+  <section id="plan" aria-label="Plan for today"></section>
+  <div id="filter" role="group" aria-label="Show one category"></div>
+  <div id="list"></div>
+  </div>
+  <div id="evening" hidden></div>
+  <div id="week" hidden></div>
+</main>
+
+<aside id="chat" aria-label="Ask about your list">
+  <div class="chat-head">
+    <h2>Ask your list</h2>
+    <button class="quiet" id="closeChat">Close</button>
+  </div>
+  <div id="messages" aria-live="polite"></div>
+  <form id="chatForm">
+    <label for="chatInput" class="hidden">Message</label>
+    <textarea id="chatInput" rows="1" placeholder="What's due this week?"></textarea>
+    <button class="main-button">Send</button>
+  </form>
+</aside>
+
+<button id="openChat" class="main-button">Ask your list</button>
+<div id="toast" role="status"></div>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="dialog-head">
+    <h2 id="settingsTitle">Settings</h2>
+    <button class="quiet" id="closeSettings">Close</button>
+  </div>
+  <div id="settingsBody"></div>
+</dialog>
+
+<dialog id="signIn" aria-labelledby="signInTitle">
+  <h2 id="signInTitle">Sign in to Aaja</h2>
+  <p>Use the password you set in Cloudflare.</p>
+  <form id="signInForm" class="key-row">
+    <input type="password" id="password" aria-label="Password" autocomplete="current-password" required>
+    <button class="main-button">Sign in</button>
+  </form>
+  <p id="signInError" role="alert"></p>
+</dialog>
+
+<script src="/qrcode.js"></script>
+<script src="/app.js"></script>
+<script src="/pages.js"></script>
+</body>
+</html>

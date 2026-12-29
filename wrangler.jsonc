@@ -1,0 +1,9 @@
+{
+  // Settings for Cloudflare. Passwords and keys do NOT go here: add them as Secrets in the dashboard.
+  "name": "aaja",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public" },
+  "durable_objects": { "bindings": [{ "name": "LIST", "class_name": "TodoList" }] },
+  "exports": { "TodoList": { "type": "durable-object", "storage": "sqlite" } }
+}
