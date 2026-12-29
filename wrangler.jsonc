@@ -1,6 +1,6 @@
 {
   // Settings for Cloudflare. Passwords and keys do NOT go here: add them as Secrets in the dashboard.
-  "name": "aaja",
+  "name": "test-aaja",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./public" },
