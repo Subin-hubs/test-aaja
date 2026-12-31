@@ -5,8 +5,7 @@
 
 const CACHE = 'aaja-app';
 const FILES = ['/', '/app.css', '/app.js', '/offline.js', '/life.js', '/pages.js', '/qrcode.js', '/manifest.json', '/icon.svg', '/icon-192.png',
-  '/shared/core.js', '/shared/life.js', '/shared/actions.js',
-  ...['latin', 'devanagari'].flatMap((s) => [400, 600, 800].map((w) => `/fonts/mukta-${s}-${w}-normal.woff2`))];
+  '/shared/core.js', '/shared/life.js', '/shared/actions.js'];
 
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); });
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));

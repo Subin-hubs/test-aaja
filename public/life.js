@@ -21,6 +21,7 @@ function renderTop3() {
   $('top3').replaceChildren(...(tasks.length ? [
     h('div', { className: 'plan-head' }, h('h2', {}, done === tasks.length ? 'Your top tasks are done. Today is a success.' : `Top ${tasks.length === 1 ? 'task' : tasks.length} for today`),
       h('span', { className: 'total' }, `${done} of ${tasks.length} done`)),
+    h('div', { className: 'track-3', 'aria-hidden': 'true' }, tasks.map((t, i) => h('i', { className: i < done ? 'on' : '' }))),
     h('ul', {}, tasks.map((t) => h('li', { className: t.done ? 'is-done' : '' }, checkbox(t, 'top'), h('b', {}, t.title),
       h('span', { className: 'total' }, t.time ? `At ${t.time}` : length(state.likely[t.id] || t.minutes))))),
   ] : []));
@@ -151,8 +152,8 @@ function widgetSection() {
     if (!script) { try { await ready; } catch (err) { return toast(err.message); } }
     copy(make(await ready), message);
   };
-  return [
-    h('h3', {}, 'iPhone widget and offline reminders'),
+  return [h('details', {}, h('summary', {}, 'iPhone widget, offline reminders and Siri'),
+    h('h3', {}, 'Widget'),
     h('p', {}, 'The widget shows your day. It also sets the reminders for today and tomorrow on the phone itself, so they ring without internet.'),
     h('ol', { className: 'steps-list' },
       step('Install the free app ', h('a', { href: 'https://apps.apple.com/app/id1405459188', target: '_blank', rel: 'noopener' }, 'Scriptable'), '.'),
@@ -168,6 +169,5 @@ function widgetSection() {
       step('Set Request Body to JSON. Add a text field named text, and choose Dictated Text as its value.'),
       step('Say “Hey Siri, Add to Aaja”, then say your tasks.')),
     h('p', {}, 'The widget and Siri use their own key. It can show today and add tasks, nothing else. ',
-      h('button', { type: 'button', className: 'quiet', onclick: async () => { try { await api('widget-key/new', {}); toast('Old key turned off. Set up the widget and Siri again.'); $('settings').close(); } catch (err) { toast(err.message); } } }, 'Make a new key')),
-  ];
+      h('button', { type: 'button', className: 'quiet', onclick: async () => { try { await api('widget-key/new', {}); toast('Old key turned off. Set up the widget and Siri again.'); $('settings').close(); } catch (err) { toast(err.message); } } }, 'Make a new key')))];
 }

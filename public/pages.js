@@ -18,9 +18,11 @@ addEventListener('hashchange', () => { showPage(); scrollTo(0, 0); });
 
 function renderTop() {
   const s = state.streak;
-  $('streak').textContent = s.now
-    ? `${s.now}-day streak${s.today ? '' : '. Finish one task today to keep it'}`
-    : 'Finish one task today to start a streak';
+  const left = state.tasks.filter((x) => !x.done && x.due && x.due <= state.today).length;
+  const done = state.week.days.at(-1).count;
+  $('streak').textContent = `${left + done ? `${done} of ${left + done} done today. ` : ''}${s.now
+    ? `${s.now}-day streak${s.today ? '' : ', finish one task to keep it'}.`
+    : 'Finish one task to start a streak.'}`;
   const t = state.timer && state.tasks.find((x) => x.id === state.timer.id);
   $('timer').replaceChildren(...(t ? [
     h('b', {}, t.title), h('span', { id: 'ticking' }),
@@ -207,7 +209,7 @@ async function openSettings() {
     h('input', { className: 'long-input', value: s.categories.join(', '), 'aria-label': 'Categories', onchange: save('categories', (e) => e.value.split(',')) }),
     h('h3', {}, 'AI'),
     h('p', {}, state.aiReady ? 'The AI is on.' : 'The AI is off. Add a secret named AI_KEY in Cloudflare to turn it on. Everything else works without it.'),
-    h('h3', {}, 'Open it on your phone'), code,
+    h('details', {}, h('summary', {}, 'Open it on another phone'), code),
     ...widgetSection(),
     h('h3', {}, 'Your data'),
     h('div', { className: 'button-row' },

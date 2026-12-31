@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Aaja</title>
-<meta name="theme-color" content="#23286B">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Aaja">
@@ -17,25 +18,22 @@
 <main>
   <header class="top">
     <h1 id="date"></h1>
-    <button class="quiet" id="openSettings">Settings</button>
+    <button class="icon-button" id="openSettings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
   </header>
   <p id="streak"></p>
   <nav aria-label="Pages">
-    <a href="#tasks">Tasks</a>
-    <a href="#goals">Goals</a>
-    <a href="#evening">Tonight</a>
-    <a href="#week">Week</a>
+    <a href="#tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/></svg>Tasks</a>
+    <a href="#goals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4h11l-2.5 4L17 12H6"/></svg>Goals</a>
+    <a href="#evening"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></svg>Tonight</a>
+    <a href="#week"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Week</a>
   </nav>
   <p id="offline" role="status" hidden></p>
   <div id="timer"></div>
 
   <div id="page-tasks">
-  <section id="top3" aria-label="Top 3 for today"></section>
-  <section class="habit-bar" aria-label="Habits for today"></section>
-
   <form id="composer" class="composer">
     <label for="input" class="hidden">New tasks</label>
-    <textarea id="input" rows="2" placeholder="Call Ram tomorrow at 10, finish the report by Friday, buy milk"></textarea>
+    <textarea id="input" rows="1" placeholder="What do you need to do?"></textarea>
     <div class="composer-row">
       <span id="hint">Write it however it comes out. Each thing becomes its own task.</span>
       <button class="main-button" id="addButton">Add tasks</button>
@@ -43,6 +41,9 @@
   </form>
 
   <div id="notes"></div>
+
+  <section id="top3" aria-label="Top 3 for today"></section>
+  <section class="habit-bar" aria-label="Habits for today"></section>
 
   <section id="plan" aria-label="Plan for today"></section>
   <div id="filter" role="group" aria-label="Show one category"></div>
@@ -53,26 +54,26 @@
   <div id="week" hidden></div>
 </main>
 
-<aside id="chat" aria-label="Ask about your list">
+<aside id="chat" role="dialog" aria-label="Ask about your list">
   <div class="chat-head">
     <h2>Ask your list</h2>
-    <button class="quiet" id="closeChat">Close</button>
+    <button type="button" class="icon-button" id="closeChat" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
   </div>
   <div id="messages" aria-live="polite"></div>
   <form id="chatForm">
     <label for="chatInput" class="hidden">Message</label>
     <textarea id="chatInput" rows="1" placeholder="What's due this week?"></textarea>
-    <button class="main-button">Send</button>
+    <button aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg></button>
   </form>
 </aside>
 
-<button id="openChat" class="main-button">Ask your list</button>
+<button type="button" id="openChat" aria-label="Ask your list"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M10.5 4.2c.9 4.6 2.5 6.3 7.1 7.3-4.6 1-6.2 2.7-7.1 7.3-.9-4.6-2.5-6.3-7.1-7.3 4.6-1 6.2-2.7 7.1-7.3z"/><path class="solid" d="M18.6 3c.35 1.9 1 2.6 2.9 3-1.9.4-2.55 1.1-2.9 3-.35-1.9-1-2.6-2.9-3 1.9-.4 2.55-1.1 2.9-3z"/></svg></button>
 <div id="toast" role="status"></div>
 
 <dialog id="settings" aria-labelledby="settingsTitle">
   <div class="dialog-head">
     <h2 id="settingsTitle">Settings</h2>
-    <button class="quiet" id="closeSettings">Close</button>
+    <button type="button" class="icon-button" id="closeSettings" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
   </div>
   <div id="settingsBody"></div>
 </dialog>

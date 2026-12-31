@@ -77,9 +77,10 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function render() {
   // Remember where the cursor was, because the list is drawn again from scratch.
   const focused = document.activeElement?.dataset?.key;
-  $('date').textContent = asDate(state.today).toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' });
+  const day = asDate(state.today);
+  $('date').replaceChildren(day.toLocaleDateString('en', { weekday: 'long' }), h('span', {}, day.toLocaleDateString('en', { day: 'numeric', month: 'long' })));
   $('hint').textContent = state.aiReady
-    ? 'Write it however it comes out. Each thing becomes its own task.'
+    ? 'Try “call Ram tomorrow at 10, report by Friday, buy milk”.'
     : 'One task per line. Add the AI_KEY secret in Cloudflare to turn on the AI.';
   renderTop();
   renderTop3();
@@ -102,13 +103,16 @@ function renderList() {
   const done = shown.filter((t) => t.done).sort((a, b) => b.doneAt.localeCompare(a.doneAt));
   const between = (from, to) => open.filter((t) => t.due && daysAway(t.due) >= from && daysAway(t.due) <= to);
 
+  // Tasks in the plan are already on the page, so they are not listed twice.
+  const planned = filter || state.plan?.date !== state.today ? [] : state.plan.blocks.map((b) => b.id);
   const groups = [
-    ['Today', between(-Infinity, 0)],
+    [planned.length ? 'Also today' : 'Today', between(-Infinity, 0)],
     ['Tomorrow', between(1, 1)],
     ['Next 7 days', between(2, 7)],
     ['Later', between(8, Infinity)],
     ['No date', open.filter((t) => !t.due)],
   ];
+  for (const g of groups) g[1] = g[1].filter((t) => !planned.includes(t.id));
   const parts = groups.filter(([, tasks]) => tasks.length).map(([name, tasks, extra]) =>
     h('section', { className: `group ${extra || ''}` }, h('div', { className: 'plan-head' }, h('h2', {}, name), h('span', { className: 'total' }, `${length(sum(tasks))} to complete`)), h('ul', {}, tasks.map(taskItem))));
 
@@ -127,7 +131,7 @@ function renderList() {
   $('list').replaceChildren(...parts);
 }
 
-function taskItem(t) {
+function factsOf(t) {
   const facts = [];
   if (t.due) {
     // The heading already says Today or Tomorrow, so only the time is new there.
@@ -135,9 +139,8 @@ function taskItem(t) {
     if (!inHeading) facts.push(dayName(t.due) + (t.time ? ` at ${t.time}` : ''));
     else if (t.time) facts.push(`At ${t.time}`);
   }
-  const lateDays = t.firstDue && !t.done ? -daysAway(t.firstDue) : 0;
   const likely = !t.done && state.likely[t.id];
-  facts.push(`${length(t.minutes)} to complete${likely ? `, likely ${length(likely)}` : ''}`);
+  facts.push(`${length(t.minutes)}${likely ? `, likely ${length(likely)}` : ''}`);
   const goal = t.goalId && state.goals.find((g) => g.id === t.goalId);
   if (goal) facts.push(`for “${goal.title}”`);
   if (t.spent) facts.push(`${length(t.spent)} spent`);
@@ -145,19 +148,21 @@ function taskItem(t) {
   if (t.category) facts.push(t.category);
   if (t.snoozeUntil) facts.push('snoozed');
   if (t.steps.length) facts.push(`${t.steps.filter((s) => s.done).length} of ${plural(t.steps.length, 'step')} done`);
+  return h('span', {}, t.priority === 'high' && h('i', { className: 'urgent', style: 'font-style:normal' }, 'Important, '), facts.join(', '));
+}
+function lateNote(t) {
+  const days = t.firstDue && !t.done ? -daysAway(t.firstDue) : 0;
+  return days > 0 && h('span', { className: days >= 3 ? 'urgent' : '' }, days >= 3 ? `Carried over for ${days} days. Try a smaller step.` : `Carried over from ${dayName(t.firstDue).replace('Yesterday', 'yesterday')}`);
+}
+function titleButton(t, ...lines) {
   const isOpen = openId === t.id;
-  const thinking = busy.has(t.id);
-
+  return h('button', { className: 'open-task', 'data-key': `open-${t.id}`, 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; render(); } }, h('b', {}, t.title), ...lines);
+}
+function taskItem(t) {
   return h('li', { className: `task ${t.done ? 'is-done' : ''} ${fresh.has(t.id) ? 'new' : ''}` },
-    h('div', { className: 'row' },
-      checkbox(t),
-      h('button', { className: 'open-task', 'data-key': `open-${t.id}`, 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; render(); } },
-        h('b', {}, t.title),
-        !t.done && h('span', {}, t.priority === 'high' && h('i', { className: 'urgent', style: 'font-style:normal' }, 'Important, '), facts.join(', ')),
-        lateDays > 0 && h('span', { className: lateDays >= 3 ? 'urgent' : '' }, lateDays >= 3 ? `Carried over for ${lateDays} days. Try a smaller step.` : `Carried over from ${dayName(t.firstDue).replace('Yesterday', 'yesterday')}`)),
-      !t.done && !t.steps.length && h('button', { className: 'quiet', disabled: thinking, 'data-key': `split-${t.id}`, 'aria-label': `Break into steps: ${t.title}`, onclick: () => breakdown(t.id) }, thinking ? 'Thinking…' : 'Break into steps')),
+    h('div', { className: 'row' }, checkbox(t), titleButton(t, !t.done && factsOf(t), lateNote(t))),
     !t.done && t.steps.length > 0 && h('ul', { className: 'steps' }, t.steps.map((s) => stepItem(t, s))),
-    isOpen && details(t));
+    openId === t.id && details(t));
 }
 function checkbox(t, where = 'list') {
   return h('input', {
@@ -198,6 +203,7 @@ function details(t) {
       h('input', { placeholder: 'Type a step and press Enter', 'data-key': `newstep-${t.id}`, onkeydown: (e) => {
         if (e.key === 'Enter' && !e.isComposing && e.target.value.trim()) act('step', { id: t.id, add: e.target.value });
       } })),
+    !t.done && h('button', { className: 'plain wide', disabled: busy.has(t.id), 'data-key': `split-${t.id}`, onclick: () => breakdown(t.id) }, busy.has(t.id) ? 'Thinking…' : 'Break into steps with AI'),
     h('button', { className: 'quiet delete wide', onclick: () => { openId = null; act('task/delete', { id: t.id }, 'Task deleted.'); } }, 'Delete task'));
 }
 
@@ -217,7 +223,7 @@ function renderPlan() {
   const current = state.plan && state.plan.date === state.today && (state.plan.blocks.length || state.plan.left?.length) ? state.plan : null;
   const thinking = busy.has('plan');
   const askRow = open && h('form', { className: 'plan-ask', onsubmit: planDay },
-    h('button', { disabled: thinking, 'data-key': 'plan' }, thinking ? 'Planning…' : current ? 'Plan again' : 'Plan my day'),
+    h('button', { className: current ? 'again' : '', disabled: thinking, 'data-key': 'plan' }, thinking ? 'Planning…' : current ? 'Plan again' : 'Plan my day'),
     h('label', { htmlFor: 'until' }, 'until'),
     h('input', { type: 'time', id: 'until', value: until || state.settings.dayEnd, required: true, 'data-key': 'until', onchange: (e) => { until = e.target.value; } }));
 
@@ -226,23 +232,29 @@ function renderPlan() {
   const left = (current.left || []).map((id) => state.tasks.find((t) => t.id === id && !t.done && t.due <= state.today)).filter(Boolean);
   const items = [];
   let end = null;
+  const isOn = (b) => b.start <= state.minute && b.start + b.minutes > state.minute && state.tasks.some((t) => t.id === b.id && !t.done);
+  const running = current.blocks.find((b) => state.timer?.id === b.id) || current.blocks.find(isOn);
   for (const b of current.blocks) {
     const t = state.tasks.find((x) => x.id === b.id);
     if (!t) continue;
-    if (end !== null && b.start - end >= 5) items.push(h('li', { className: 'gap' }, h('span'), h('span', {}, `${length(b.start - end)} free`)));
+    if (end !== null && b.start - end >= 5) items.push(h('li', { className: 'free' }, `${length(b.start - end)} free`));
     end = Math.max(end ?? 0, b.start + b.minutes);
+    const now = b === running;
+    const isOpen = openId === t.id;
+    const reason = !t.done && (b.moved ? 'Moved here because the time before ran out.' : (now || isOpen) && b.why);
     items.push(h('li', {},
-      h('time', {}, clock(b.start)),
-      h('div', { className: `block ${t.done ? 'done' : ''}`, style: `min-height:${Math.min(240, Math.max(48, b.minutes * 1.3))}px` },
-        checkbox(t, 'plan'), h('strong', {}, t.title), h('span', { className: 'length' }, length(b.minutes)),
-        !t.done && (b.moved || b.why) && h('span', { className: 'why' }, b.moved ? 'Moved here because the time before ran out.' : b.why))));
+      h('div', { className: `slot ${t.done ? 'done' : ''} ${now ? 'now' : ''}`, style: `min-height:${Math.min(150, Math.max(46, b.minutes))}px` },
+        h('time', {}, now ? 'Now' : clock(b.start)), h('span', { className: 'rail' }), checkbox(t, 'plan'),
+        titleButton(t, reason && h('span', {}, reason), isOpen && factsOf(t), lateNote(t)),
+        h('span', { className: 'length' }, length(b.minutes))),
+      isOpen && h('div', { className: 'more' }, !t.done && t.steps.length > 0 && h('ul', { className: 'steps' }, t.steps.map((x) => stepItem(t, x))), details(t))));
   }
   $('plan').replaceChildren(...[
-    h('div', { className: 'plan-head' }, h('h2', {}, 'Your plan for today'),
+    h('div', { className: 'plan-head' }, h('h2', {}, 'Plan for today'),
       h('button', { className: 'quiet', onclick: () => act('clear-plan', {}, 'Plan removed.') }, 'Remove plan')),
     h('ol', { className: 'track' }, items),
-    current.note && h('p', { className: 'plan-note', style: 'margin-bottom:12px' }, current.note),
-    left.length > 0 && h('p', { className: 'plan-note', style: 'margin-bottom:12px' }, `No time left today for: ${left.map((t) => t.title).join(', ')}. If you don't get to it, it moves to tomorrow.`),
+    current.note && h('p', { className: 'plan-note' }, current.note),
+    left.length > 0 && h('p', { className: 'plan-note' }, `No time left today for: ${left.map((t) => t.title).join(', ')}. If you don't get to it, it moves to tomorrow.`),
     askRow,
   ].filter(Boolean));
 }
@@ -268,6 +280,9 @@ function submitOnEnter(input, form) {
 }
 submitOnEnter($('input'), $('composer'));
 submitOnEnter($('chatInput'), $('chatForm'));
+// The box is one line until it is used.
+$('input').addEventListener('focus', () => $('composer').classList.add('open'));
+document.addEventListener('pointerdown', (e) => { if (!$('composer').contains(e.target) && !$('input').value.trim()) $('composer').classList.remove('open'); });
 
 function addPlain(text) {
   return api('tasks', { tasks: text.split('\n').map((title) => ({ title })).filter((t) => t.title.trim()) });
@@ -344,8 +359,68 @@ $('chatForm').addEventListener('submit', (e) => {
   grow($('chatInput'));
   sendChat(text);
 });
-$('openChat').addEventListener('click', () => { document.body.classList.add('chat-open'); $('chatInput').focus(); });
-$('closeChat').addEventListener('click', () => { document.body.classList.remove('chat-open'); $('openChat').focus(); });
+
+// ---------- the floating button ----------
+
+function openChat() {
+  document.body.classList.add('chat-open');
+  renderChat(busy.has('chat'));
+  // On a phone the keyboard would hide the suggestions, so it waits for a tap.
+  (matchMedia('(hover: hover)').matches ? $('chatInput') : $('closeChat')).focus({ preventScroll: true });
+}
+function closeChat() { document.body.classList.remove('chat-open'); $('openChat').focus({ preventScroll: true }); }
+$('closeChat').addEventListener('click', closeChat);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('chat-open') && !document.querySelector('dialog[open]')) closeChat(); });
+
+// Drag it to either side of the screen. It stays where you leave it.
+// Dropped at the bottom right, it goes back beside the tab bar.
+const TOP = 70, BELOW = 160;
+function placeButton() {
+  const spot = read('aaja-chat-spot', null); // { left, y } where y is a share of the free height
+  document.body.classList.toggle('undocked', !!spot);
+  document.body.classList.toggle('on-left', !!spot?.left);
+  if (spot) document.body.style.setProperty('--chat-y', `${Math.round(TOP + Math.min(1, Math.max(0, spot.y)) * Math.max(0, innerHeight - TOP - BELOW))}px`);
+  else document.body.style.removeProperty('--chat-y');
+}
+placeButton();
+addEventListener('resize', placeButton);
+{
+  const button = $('openChat');
+  let from = null;
+  let moved = false;
+  button.addEventListener('pointerdown', (e) => {
+    const box = button.getBoundingClientRect();
+    from = { x: e.clientX, y: e.clientY, dx: e.clientX - box.left, dy: e.clientY - box.top };
+    moved = false;
+    button.setPointerCapture(e.pointerId);
+  });
+  button.addEventListener('pointermove', (e) => {
+    if (!from || (!moved && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 8)) return;
+    moved = true;
+    button.classList.add('dragging');
+    Object.assign(button.style, { left: `${e.clientX - from.dx}px`, top: `${e.clientY - from.dy}px`, right: 'auto', bottom: 'auto' });
+  });
+  const drop = (e) => {
+    if (!from) return;
+    if (moved) {
+      const left = e.clientX < innerWidth / 2;
+      const top = e.clientY - from.dy;
+      write('aaja-chat-spot', !left && top > innerHeight - BELOW + 20 ? null : { left, y: (top - TOP) / Math.max(1, innerHeight - TOP - BELOW) });
+      placeButton();
+    }
+    from = null;
+    button.classList.remove('dragging');
+    button.removeAttribute('style');
+  };
+  button.addEventListener('pointerup', drop);
+  button.addEventListener('pointercancel', drop);
+  button.addEventListener('click', () => { if (!moved) openChat(); moved = false; });
+}
+// Keeps the chat window above the phone's keyboard.
+window.visualViewport?.addEventListener('resize', () => {
+  const covered = Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop);
+  document.body.style.setProperty('--keyboard', `${covered > 80 ? Math.round(covered) : 0}px`);
+});
 
 // ---------- start, and keep every device in step ----------
 
