@@ -1,7 +1,9 @@
 // Aaja on Cloudflare. Files in /public are served as they are. Everything under
 // /api goes to one TodoList object, which stores the list and wakes itself up for reminders.
 import { DurableObject } from 'cloudflare:workers';
-import * as core from './core.js';
+import * as core from '../public/shared/core.js';
+import * as life from '../public/shared/life.js';
+import { actions, view, planEnd, planStart, buildPlan, simplePlan, usePlan } from '../public/shared/actions.js';
 import * as ai from './ai.js';
 import { makeKeys, isSubscription, sendPush } from './push.js';
 
@@ -38,7 +40,13 @@ export class TodoList extends DurableObject {
         this.secret = { session: hex(crypto.getRandomValues(new Uint8Array(32))), push: await makeKeys() };
         await ctx.storage.put('secret', this.secret);
       }
+      if (!this.secret.widget) {
+        this.secret.widget = hex(crypto.getRandomValues(new Uint8Array(24)));
+        await ctx.storage.put('secret', this.secret);
+      }
       this.devices = (await ctx.storage.get('devices')) || [];
+      this.handed = (await ctx.storage.get('handed')) || [];  // reminders the iPhone widget has set
+      this.seen = (await ctx.storage.get('seen')) || [];      // changes already made, so a repeat does nothing
       this.tries = (await ctx.storage.get('tries')) || { count: 0, since: 0 };
     });
   }
@@ -53,7 +61,8 @@ export class TodoList extends DurableObject {
   // Every change keeps a copy of what was there before, so it can be undone.
   async change(fn) {
     const before = JSON.stringify(this.db);
-    const result = fn();
+    let result;
+    try { result = fn(); } catch (err) { this.db = JSON.parse(before); throw err; } // half a change is never kept
     core.carryForward(this.db, this.now());
     this.db.version++;
     this.lastUndo = { id: this.db.version, before };
@@ -104,11 +113,25 @@ export class TodoList extends DurableObject {
         if (!body || typeof body !== 'object') throw new UserError('That request was not valid.');
       }
       const name = `${request.method} ${url.pathname.slice(5)}`;
+      // The iPhone widget and Siri use their own key. It opens these two things and nothing else.
+      if (Object.hasOwn(keyRoutes, name)) {
+        const given = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+        if (!same(given, this.secret.widget)) throw new UserError('That key is not right. Copy it again from Settings.', 401);
+        if (core.carryForward(this.db, this.now())) { this.db.version++; await this.save(); }
+        return reply(await keyRoutes[name].call(this, body));
+      }
       if (name === 'POST login') return await this.signIn(body, url.protocol === 'https:');
       if (!(await this.signedIn(request))) throw new UserError('Sign in first.', 401);
-      if (!Object.hasOwn(routes, name)) throw new UserError('Not found.', 404);
       if (core.carryForward(this.db, this.now())) { this.db.version++; await this.save(); }
-      return reply(await routes[name].call(this, body));
+      const op = typeof body._op === 'string' ? body._op.slice(0, 60) : '';
+      if (op && this.seen.includes(op)) return reply(this.state({ added: [] }));
+      const action = request.method === 'POST' && Object.hasOwn(actions, name.slice(5)) && actions[name.slice(5)];
+      let answer;
+      if (Object.hasOwn(routes, name)) answer = await routes[name].call(this, body);
+      else if (action) { const extra = await this.change(() => action(this.db, body, this.now())); answer = this.changed(extra); }
+      else throw new UserError('Not found.', 404);
+      if (op) await this.remember([op]);
+      return reply(answer);
     } catch (err) {
       if (err instanceof UserError) return reply({ error: err.message }, err.status);
       if (err instanceof ai.AIError) return reply({ error: err.message }, 502);
@@ -117,13 +140,10 @@ export class TodoList extends DurableObject {
     }
   }
 
-  state(extra = {}) {
-    const { db } = this;
-    const now = this.now();
-    return {
-      version: db.version, tasks: db.tasks, plan: db.plan, today: now.date, minute: now.min, timer: db.timer, settings: db.settings,
-      streak: core.streak(db, now.date), week: core.review(db, now.date), review: db.review, aiReady: !!this.env.AI_KEY, ...extra,
-    };
+  state(extra = {}) { return { ...view(this.db, this.now()), aiReady: !!this.env.AI_KEY, ...extra }; }
+  async remember(ops) {
+    this.seen = [...this.seen, ...ops].slice(-1000);
+    await this.ctx.storage.put('seen', this.seen);
   }
   changed(extra) { return this.state({ undoId: this.lastUndo?.id, ...extra }); }
 
@@ -132,14 +152,19 @@ export class TodoList extends DurableObject {
     return { key: this.env.AI_KEY.trim(), env: this.env, now: this.now(), categories: this.db.settings.categories };
   }
 
-  async makePlan(until, useAi = true) {
-    const { db } = this;
+  async makePlan(until) {
     const now = this.now();
-    const from = Math.max(Math.ceil(now.min / 5) * 5, now.min < core.toMin(db.settings.dayStart) ? core.toMin(db.settings.dayStart) : 0);
-    if (until - from < 15) throw new UserError('That time has almost passed. Pick a later finish time.');
-    const { order, note } = useAi ? await ai.plan(this.ai(), core.plannable(db, now), until - from) : { order: core.simpleOrder(db, now), note: '' };
-    const blocks = core.layOut(db, order, from, until, now.date);
-    return blocks.length ? { date: now.date, until, blocks, note: String(note || '') } : null;
+    const p = life.pace(this.db, now.date);
+    const real = core.plannable(this.db, now).map((t) => ({ ...t, minutes: life.realMinutes(t, p) }));
+    const answer = await ai.plan(this.ai(), real, until - planStart(this.db, now, until), this.db.goals);
+    return buildPlan(this.db, this.now(), until, answer);
+  }
+
+  async planGoal(goal) {
+    const { db } = this;
+    const open = core.openTasks(db).filter((t) => t.goalId === goal.id).map((t) => t.title);
+    const finished = db.log.filter((x) => x.goalId === goal.id).slice(-20).map((x) => x.title);
+    return ai.goalWeek(this.ai(), goal, { open, finished, room: Math.max(0, life.roomFor(db, goal)) });
   }
 
   // ---------- reminders ----------
@@ -162,12 +187,21 @@ export class TodoList extends DurableObject {
     }
   }
   async morning() {
-    const { db } = this;
-    if (db.plan?.date === this.now().date || !core.openTasks(db).length) return;
-    const until = core.toMin(db.settings.dayEnd);
+    const { date } = this.now();
+    for (const { id } of life.goalsToPlan(this.db, date)) {
+      const goal = life.findGoal(this.db, id);
+      if (life.roomFor(this.db, goal) < 1) { goal.nextPlan = core.addDays(date, 1); continue; } // still busy with last week
+      try {
+        const week = await this.planGoal(goal);
+        const same = this.db.goals.find((g) => g.id === id && g.status === 'active'); // it may have changed meanwhile
+        if (same) life.applyGoalWeek(this.db, same, week, this.now());
+      } catch (err) { console.log('No goal tasks this time:', err.message); }
+    }
+    if (this.db.plan?.date === date || !core.openTasks(this.db).length) return;
+    const until = core.toMin(this.db.settings.dayEnd);
     let plan = null;
     try { plan = await this.makePlan(until); } catch (err) { console.log('Planning without the AI:', err.message); }
-    try { db.plan = plan || (await this.makePlan(until, false)); } catch (err) { console.log('No plan today:', err.message); }
+    try { usePlan(this.db, plan || simplePlan(this.db, this.now(), until)); } catch (err) { console.log('No plan today:', err.message); }
   }
   async weekly() {
     const now = this.now();
@@ -176,7 +210,11 @@ export class TodoList extends DurableObject {
     this.db.review = { date: now.date, text: String(text || '') };
   }
   async notify(note) {
-    const results = await Promise.all(this.devices.map((d) => sendPush(d, note, this.secret.push, this.env.CONTACT || d.app)));
+    note = { ...note, badge: core.todaysTasks(this.db, this.now()).length };
+    // Reminders that the iPhone widget has already set on the phone would otherwise ring twice.
+    const onPhone = this.handed.some((x) => x.tag === note.tag && Math.abs(x.at - Date.now()) < 360000);
+    const send = (d) => (onPhone && d.endpoint.includes('.push.apple.com') ? 'skipped' : sendPush(d, note, this.secret.push, this.env.CONTACT || d.app));
+    const results = await Promise.all(this.devices.map(send));
     if (results.includes('gone')) {
       this.devices = this.devices.filter((d, i) => results[i] !== 'gone');
       await this.ctx.storage.put('devices', this.devices);
@@ -185,58 +223,81 @@ export class TodoList extends DurableObject {
   }
 }
 
+// ---------- what the iPhone widget and Siri can ask for ----------
+
+const keyRoutes = {
+  'GET widget'() { return { ...life.widget(this.db, this.now()), streak: core.streak(this.db, this.now().date).now, alerts: core.upcoming(this.db, this.now()) }; },
+  // The widget says which reminders it has set, so they are not sent to the iPhone again.
+  async 'POST widget/set'(body) {
+    this.handed = (Array.isArray(body.alerts) ? body.alerts.slice(0, 64) : []).map((x) => ({ tag: String(x?.tag).slice(0, 60), at: Number(x?.at) || 0 }));
+    await this.ctx.storage.put('handed', this.handed);
+    return { ok: true };
+  },
+  async 'POST quick'(body) {
+    const input = String(body.text || '').trim().slice(0, 2000);
+    if (!input) throw new UserError('Nothing was said.');
+    let items = [{ title: input }];
+    try { items = await ai.capture(this.ai(), input); } catch (err) { console.log('Adding as spoken:', err.message); }
+    if (!items.length) items = [{ title: input }];
+    const added = await this.change(() => items.map((t) => core.addTask(this.db, t, this.now())).filter(Boolean));
+    return { message: `Added: ${added.map((t) => t.title).join(', ')}` };
+  },
+};
+
 // ---------- what the app can ask for ----------
 // Each one runs with "this" set to the TodoList above.
 
 const routes = {
   'GET state'() { return this.state(); },
 
-  async 'POST tasks'(body) {
-    const items = Array.isArray(body.tasks) ? body.tasks.slice(0, 200) : [];
-    const added = await this.change(() => items.map((t) => core.addTask(this.db, t || {}, this.now())).filter(Boolean));
+  async 'GET db'() { return { db: this.db, aiReady: !!this.env.AI_KEY }; },
+
+  // Changes made while a phone had no internet, in order. New things keep the ids the phone gave them.
+  async 'POST sync'(body) {
+    const ops = (Array.isArray(body.ops) ? body.ops.slice(0, 200) : []).filter((o) => o && typeof o.id === 'string' && !this.seen.includes(o.id));
+    let skipped = 0;
+    if (ops.length) {
+      await this.change(() => {
+        const { db } = this;
+        for (const op of ops) {
+          const at = Math.min(Date.now(), Math.max(Date.now() - 30 * 864e5, Number(op.at) || 0));
+          const { nextId } = db;
+          if (Number.isSafeInteger(op.first) && op.first > 1e12) db.nextId = op.first;
+          try {
+            if (!Object.hasOwn(actions, op.path)) throw new UserError('Unknown change.');
+            actions[op.path](db, op.body || {}, core.clock(db.settings.tz, at));
+          } catch (err) { if (!(err instanceof UserError)) throw err; skipped++; } finally { db.nextId = nextId; }
+        }
+      });
+      await this.remember(ops.map((o) => o.id.slice(0, 60)));
+    }
+    return this.state({ skipped });
+  },
+
+  async 'POST goal/add'(body) {
+    this.ai(); // says what is missing before anything is saved
+    const goal = await this.change(() => life.addGoal(this.db, body, this.now().date));
+    // The goal stays even if the AI is busy, and the button on it tries again.
+    try { return await routes['POST goal/week'].call(this, { id: goal.id }); } catch (err) {
+      if (!(err instanceof ai.AIError)) throw err;
+      return this.changed({ problem: `Your goal is saved, but there are no tasks yet. ${err.message}` });
+    }
+  },
+  async 'POST goal/week'(body) {
+    const goal = life.findGoal(this.db, body.id);
+    if (goal.status !== 'active') throw new UserError('Continue this goal first.');
+    if (goal.by && goal.by < this.now().date) throw new UserError('The date for this goal has passed. Pick a new one first.');
+    if (life.roomFor(this.db, goal) < 1) throw new UserError('Finish some of the tasks you already have for this goal first.');
+    const week = await this.planGoal(goal);
+    const now = life.findGoal(this.db, body.id); // look again: it may be gone by now
+    const added = await this.change(() => life.applyGoalWeek(this.db, now, week, this.now()));
     return this.changed({ added: added.map((t) => t.id) });
   },
-  async 'POST task/edit'(body) {
-    const task = core.find(this.db, body.id);
-    await this.change(() => {
-      core.editTask(this.db, task, body, this.now());
-      if ('done' in body) core.setDone(this.db, task, body.done, this.now());
-    });
-    return this.changed();
-  },
-  async 'POST task/delete'(body) {
-    core.find(this.db, body.id);
-    await this.change(() => core.removeTask(this.db, String(body.id)));
-    return this.changed();
-  },
-  async 'POST step'(body) {
-    const task = core.find(this.db, body.id);
-    if (body.add !== undefined && !String(body.add).trim()) throw new UserError('Type a step first.');
-    await this.change(() => {
-      if (body.add) task.steps.push(core.makeStep(this.db, body.add));
-      const step = task.steps.find((s) => s.id === body.stepId);
-      if (step && 'done' in body) step.done = !!body.done;
-      if (step && body.remove) task.steps = task.steps.filter((s) => s !== step);
-    });
-    return this.changed();
-  },
-  async 'POST snooze'(body) {
-    const task = core.find(this.db, body.id);
-    const minutes = Math.min(720, Math.max(1, Math.round(Number(body.minutes)) || 15));
-    await this.change(() => { task.snoozeUntil = Date.now() + minutes * 60000; });
-    return this.changed();
-  },
-  async 'POST timer'(body) {
-    await this.change(() => (body.on ? core.startTimer(this.db, core.find(this.db, body.id), this.now()) : core.stopTimer(this.db, this.now())));
-    return this.changed();
-  },
-  async 'POST clear-done'() {
-    await this.change(() => this.db.tasks.filter((t) => t.done).forEach((t) => core.removeTask(this.db, t.id)));
-    return this.changed();
-  },
-  async 'POST clear-plan'() {
-    await this.change(() => { this.db.plan = null; });
-    return this.changed();
+  async 'GET widget-key'() { return { key: this.secret.widget }; },
+  async 'POST widget-key/new'() {
+    this.secret.widget = hex(crypto.getRandomValues(new Uint8Array(24)));
+    await this.ctx.storage.put('secret', this.secret);
+    return { key: this.secret.widget };
   },
   async 'POST undo'(body) {
     if (!this.lastUndo || this.lastUndo.id !== body.undoId || this.db.version !== body.undoId) {
@@ -248,15 +309,6 @@ const routes = {
     await this.save();
     return this.state();
   },
-  async 'POST settings'(body) {
-    const before = structuredClone(this.db.settings);
-    try { core.changeSettings(this.db, body); } catch (err) { this.db.settings = before; throw err; }
-    core.carryForward(this.db, this.now());
-    this.db.version++;
-    await this.save();
-    return this.state();
-  },
-
   async 'GET push'() { return { publicKey: this.secret.push.publicKey, devices: this.devices.length }; },
   async 'POST push/on'(body) {
     const sub = { endpoint: String(body.endpoint), keys: { p256dh: String(body.keys?.p256dh), auth: String(body.keys?.auth) }, app: this.origin };
@@ -277,7 +329,7 @@ const routes = {
     return { sent };
   },
 
-  async 'GET export'() { return { app: 'aaja', tasks: this.db.tasks, log: this.db.log, settings: this.db.settings }; },
+  async 'GET export'() { return { app: 'aaja', tasks: this.db.tasks, goals: this.db.goals, habits: this.db.habits, log: this.db.log, settings: this.db.settings }; },
   async 'POST import'(body) {
     const items = Array.isArray(body.tasks) ? body.tasks.filter((t) => t && !t.done).slice(0, 1000) : [];
     if (!items.length) throw new UserError('That file has no unfinished tasks in it.');
@@ -305,10 +357,9 @@ const routes = {
   },
   async 'POST plan'(body) {
     if (!core.openTasks(this.db).length) throw new UserError('Add some tasks first, then plan your day.');
-    const until = /^\d\d:\d\d$/.test(body.until) ? core.toMin(body.until) : core.toMin(this.db.settings.dayEnd);
-    const plan = await this.makePlan(until, !!this.env.AI_KEY);
-    if (!plan) throw new UserError('Nothing to plan in that time. Give a task a date, or pick a later finish time.');
-    await this.change(() => { this.db.plan = plan; });
+    const until = planEnd(this.db, body);
+    const plan = this.env.AI_KEY ? await this.makePlan(until) : simplePlan(this.db, this.now(), until);
+    await this.change(() => usePlan(this.db, plan));
     return this.changed();
   },
   async 'POST ai/chat'(body) {

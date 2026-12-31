@@ -163,6 +163,46 @@ nav a[aria-current] { color: var(--ink); border-color: var(--marigold); }
 .days label { display: inline-flex; align-items: center; gap: 5px; margin: 6px 14px 0 0; color: var(--ink); font-size: 16px; }
 .details .days input, .settings-grid input[type=checkbox] { width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--ink); }
 
+/* Offline */
+.locked main, .locked aside, .locked #openChat { visibility: hidden; }
+#offline { background: #FFE6A8; border-radius: 8px; padding: 9px 16px; margin-bottom: 16px; }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; border: 2px dashed #8C93BE; border-radius: 8px; padding: 10px 14px; margin-top: 10px; }
+.note p { flex: 1 1 220px; overflow-wrap: anywhere; }
+.note small { display: block; color: var(--soft); font-size: 15px; }
+
+/* Top 3, habits and goals */
+#top3:not(:empty) { background: var(--sheet); border-left: 6px solid var(--marigold); border-radius: 0 8px 8px 0; padding: 14px 18px; margin-bottom: 14px; }
+#top3 ul, .goal ul { list-style: none; margin: 8px 0 0; padding: 0; }
+#top3 li, .goal li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 6px 0; }
+.goal ol li { display: list-item; padding: 2px 0; }
+#top3 b, .goal li b { font-weight: 600; font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
+#top3 .is-done b { text-decoration: line-through; color: var(--soft); font-weight: 400; }
+#top3 h2 { font-weight: 800; font-size: 22px; line-height: 1.2; }
+.habit-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.habit-bar:empty { display: none; }
+.habit { background: transparent; border: 2px dashed #8C93BE; border-radius: 6px; padding: 6px 13px; font-weight: 600; }
+.habit[aria-pressed="true"] { background: var(--leaf); border: 2px solid var(--leaf); color: #fff; }
+.habit span { font-weight: 400; font-size: 15px; margin-left: 8px; }
+.habit-row { display: flex; justify-content: space-between; align-items: start; gap: 16px; border-top: 1px solid var(--line); padding: 10px 0; margin-top: 8px; }
+.habit-row b { font-weight: 600; font-size: 18px; }
+.habit-row p { color: var(--soft); font-size: 15px; }
+.habits-head { margin-top: 44px; }
+.goal { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; }
+.goal h3 { font-weight: 800; font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; }
+.goal .focus { margin-top: 8px; max-width: 60ch; }
+.goal .button-row { margin-top: 12px; }
+.late-goal { display: block; color: var(--rose); margin-top: 8px; }
+details { margin-top: 10px; }
+summary { cursor: pointer; font-weight: 600; color: var(--soft); }
+.card-form { background: var(--sheet); border: 2px solid var(--ink); border-radius: 8px; padding: 16px; margin-top: 14px; display: grid; gap: 12px; }
+.card-form > label, .card-form .two label { font-size: 15px; color: var(--soft); display: block; }
+.card-form :is(input:not([type=checkbox]), textarea) { display: block; width: 100%; margin-top: 2px; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 17px; color: var(--ink); background: var(--sheet); }
+.card-form .days input { width: 20px; height: 20px; accent-color: var(--ink); }
+.card-form .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.steps-list { margin: 4px 0; padding-left: 22px; color: var(--soft); }
+.steps-list li { margin: 6px 0; }
+.steps-list .plain { padding: 3px 10px; }
+
 /* Tonight and the week */
 .lead { color: var(--soft); max-width: 60ch; margin-top: 4px; }
 .page-title { font-weight: 800; font-size: 26px; line-height: 1.2; }

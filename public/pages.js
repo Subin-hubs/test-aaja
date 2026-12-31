@@ -5,8 +5,9 @@ const DAY_NAMES = { sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', 
 // ---------- pages ----------
 
 function showPage() {
-  const page = ['evening', 'week'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'tasks';
+  const page = ['goals', 'evening', 'week'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'tasks';
   $('page-tasks').hidden = page !== 'tasks';
+  $('goals').hidden = page !== 'goals';
   $('evening').hidden = page !== 'evening';
   $('week').hidden = page !== 'week';
   for (const a of document.querySelectorAll('nav a')) {
@@ -76,7 +77,7 @@ function plusDays(iso, n) {
 }
 function renderEvening() {
   const left = state.tasks.filter((t) => !t.done && t.due && t.due <= state.today)
-    .sort((a, b) => (a.firstDue || '9').localeCompare(b.firstDue || '9') || (a.priority === 'high' ? 0 : 1) - (b.priority === 'high' ? 0 : 1));
+    .sort((a, b) => state.top.includes(b.id) - state.top.includes(a.id) || (a.firstDue || '9').localeCompare(b.firstDue || '9') || (a.priority === 'high' ? 0 : 1) - (b.priority === 'high' ? 0 : 1));
   const finished = state.week.days.at(-1).count;
   const move = (t, due, message) => act('task/edit', { id: t.id, due }, message);
   $('evening').replaceChildren(
@@ -84,9 +85,10 @@ function renderEvening() {
     h('p', { className: 'lead' }, left.length
       ? `About ${length(sum(left))} to complete${finished ? `, and ${finished} already finished today` : ''}. Finish what you can and move the rest. Anything still here moves to tomorrow by itself.`
       : finished ? `You finished ${plural(finished, 'task')} today.` : 'No tasks are due today.'),
+    h('div', { className: 'habit-bar' }, habitButtons()),
     ...left.map((t) => h('section', { className: 'leftover' },
       h('b', {}, t.title),
-      h('p', {}, [`${length(t.minutes)} to complete`, t.priority === 'high' && 'important', t.firstDue && `carried over from ${dayName(t.firstDue).replace('Yesterday', 'yesterday')}`].filter(Boolean).join(', ')),
+      h('p', {}, [state.top.includes(t.id) && 'top 3', `${length(t.minutes)} to complete`, t.priority === 'high' && 'important', t.firstDue && `carried over from ${dayName(t.firstDue).replace('Yesterday', 'yesterday')}`].filter(Boolean).join(', ')),
       h('div', { className: 'choices' },
         h('button', { className: 'main-button', onclick: () => act('task/edit', { id: t.id, done: true }, 'Task done.') }, 'Done'),
         h('button', { className: 'plain', disabled: state.timer?.id === t.id, onclick: () => act('timer', { on: true, id: t.id }) }, state.timer?.id === t.id ? 'Timer running' : 'Start now'),
@@ -111,8 +113,10 @@ function renderWeek() {
       row('Streak now', plural(state.streak.now, 'day')), row('Best streak', plural(state.streak.best, 'day')),
       row('Time on finished tasks', length(w.minutes)),
       w.timed > 0 && row(`You expected ${length(w.guessed)} for ${plural(w.timed, 'timed task')}. It took`, length(w.took)),
+      state.pace.all && row('Your tasks usually take', paceName(state.pace.all)),
       row('Finished late', plural(w.late, 'task')),
     ].filter(Boolean)))),
+    state.habits.length > 0 && h('section', { className: 'group' }, h('h2', {}, 'Habits'), h('table', { className: 'facts' }, h('tbody', {}, state.habits.map((x) => row(x.name, `${x.weekDone} of ${plural(x.weekDue, 'day')}`))))),
     w.categories.length > 0 && h('section', { className: 'group' }, h('h2', {}, 'By category'), h('table', { className: 'facts' }, h('tbody', {}, w.categories.map(([name, n]) => row(name, String(n)))))),
     w.stuck.length > 0 && h('section', { className: 'group' }, h('h2', {}, 'Still waiting'),
       h('table', { className: 'facts' }, h('tbody', {}, w.stuck.map((t) => row(t.title, plural(t.days, 'day')))))),
@@ -167,6 +171,7 @@ async function pushSection() {
 async function openSettings() {
   const s = state.settings;
   if (!s) return;
+  if (!box.online) toast('You are offline. Notifications and the widget need the internet to set up.');
   const save = (name, read = (e) => e.value) => async (e) => {
     try { use(await api('settings', { [name]: read(e.target) })); } catch (err) { toast(err.message); openSettings(); }
   };
@@ -177,8 +182,8 @@ async function openSettings() {
   const qr = qrcode(0, 'M');
   qr.addData(location.origin);
   qr.make();
-  const box = h('div', { id: 'qr' });
-  box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
+  const code = h('div', { id: 'qr' });
+  code.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async (e) => {
     try {
       const next = await api('import', JSON.parse(await e.target.files[0].text()));
@@ -202,7 +207,8 @@ async function openSettings() {
     h('input', { className: 'long-input', value: s.categories.join(', '), 'aria-label': 'Categories', onchange: save('categories', (e) => e.value.split(',')) }),
     h('h3', {}, 'AI'),
     h('p', {}, state.aiReady ? 'The AI is on.' : 'The AI is off. Add a secret named AI_KEY in Cloudflare to turn it on. Everything else works without it.'),
-    h('h3', {}, 'Open it on your phone'), box,
+    h('h3', {}, 'Open it on your phone'), code,
+    ...widgetSection(),
     h('h3', {}, 'Your data'),
     h('div', { className: 'button-row' },
       h('button', { className: 'plain', onclick: () => file.click() }, 'Import tasks'),
@@ -221,7 +227,9 @@ $('closeSettings').addEventListener('click', () => $('settings').close());
 
 // ---------- signing in ----------
 
-function showSignIn() { if (!$('signIn').open) $('signIn').showModal(); }
+function showSignIn() {
+  document.body.classList.add('locked');
+  if (!$('signIn').open) $('signIn').showModal(); }
 $('signIn').addEventListener('cancel', (e) => e.preventDefault());
 $('signInForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -238,6 +246,8 @@ $('signInForm').addEventListener('submit', async (e) => {
 
 showPage();
 renderChat();
-refresh();
+openSaved().then(refresh);
+addEventListener('online', refresh);
+addEventListener('offline', () => setOnline(false));
 setInterval(refresh, 15000);
 document.addEventListener('visibilitychange', refresh);

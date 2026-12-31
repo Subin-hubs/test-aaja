@@ -1,6 +1,6 @@
 // Everything that talks to an AI lives in this file.
 // It works with Google Gemini (has a free tier) or Claude (paid). The AI_KEY secret decides which one.
-import { PRIORITIES, FIELDS, addDays, toClock } from './core.js';
+import { PRIORITIES, FIELDS, addDays, toClock } from '../public/shared/core.js';
 
 const MODELS = { gemini: 'gemini-3.5-flash-lite', claude: 'claude-haiku-5-5' };
 export const providerOf = (key) => (key.startsWith('sk-ant-') ? 'claude' : 'gemini');
@@ -35,11 +35,11 @@ const LANGUAGE =
   'The person may write in any language or a mix, including romanized Nepali or Hindi ' +
   '("bholi" is tomorrow, "aaja" is today). Keep the language they used.';
 
-function describe(tasks) {
+function describe(tasks, goals = []) {
   return JSON.stringify(
     tasks.map((t) => ({
       id: t.id, title: t.title, due: t.due, time: t.time, priority: t.priority,
-      minutes: t.minutes, notes: t.notes, category: t.category || 'None', repeat: t.repeat, done: t.done, carried_over_from: t.firstDue || undefined,
+      minutes: t.minutes, notes: t.notes, category: t.category || 'None', repeat: t.repeat, done: t.done, carried_over_from: t.firstDue || undefined, goal: goals.find((g) => g.id === t.goalId)?.title,
       steps: t.steps.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.title}`),
     }))
   );
@@ -146,21 +146,24 @@ export async function breakdown(ai, task) {
 }
 
 // 3. Open tasks -> an order for today. The app works out the clock times itself.
-export async function plan(ai, tasks, freeMinutes) {
+export async function plan(ai, tasks, freeMinutes, goals) {
   return ask(ai, {
     system:
       `You help one person plan the rest of today. ${today(ai.now)}\n${LANGUAGE}\n` +
       `They have about ${freeMinutes} minutes. Choose tasks that fit, in the order to do them. ` +
       'Tasks carried over from earlier days and tasks due today come first, then high priority, then tasks with a deadline close by. ' +
       'Leave out what can wait. "why" is one short, plain sentence. ' +
+      '"top" is the ids of the 3 tasks (fewer if there are fewer) that would make today a success: real deadlines and steps toward their goals, not small chores. Every top task must also be in "order". ' +
+      'Use the minutes given; they already match how long this person really takes. ' +
       '"note" is one sentence on what was left for later, or an empty string.',
-    messages: [{ role: 'user', content: describe(tasks) }],
+    messages: [{ role: 'user', content: describe(tasks, goals) }],
     schema: object({
       order: list(object({
         id: text('The task id'),
         minutes: { type: 'integer', description: 'Minutes to spend on it today' },
         why: text('Why it goes here'),
       })),
+      top: list({ type: 'string' }),
       note: text('What was left out and why'),
     }),
   });
@@ -187,6 +190,32 @@ export async function chat(ai, tasks, history) {
         ...taskShape(ai.categories),
       })),
       reply: text('What to say to the person'),
+    }),
+  });
+}
+
+// 6. A goal -> this week's small tasks
+export async function goalWeek(ai, goal, { open, finished, room }) {
+  return ask(ai, {
+    system:
+      `You coach one person toward a goal by giving them small tasks for the next 7 days. ${today(ai.now)}\n${LANGUAGE}\n` +
+      `Give at most ${room} new tasks, together no more than ${goal.hours} hours, spread over the 7 days with a due date for each. ` +
+      'Each task is concrete and can be finished in one sitting of 15 to 60 minutes: "Write 10 sentences about your day", never "Improve writing". ' +
+      'Build on what was finished. If tasks are still unfinished, give fewer and easier ones, and do not repeat them. ' +
+      'If the goal is not realistic by its date, say so plainly in "focus" and plan a realistic part of it. ' +
+      'For health or money goals, keep to safe, ordinary steps and suggest a professional where one is needed. ' +
+      '"focus" is one sentence on what this week is for. "path" is 3 to 6 short milestones from now to the goal.',
+    messages: [{ role: 'user', content: JSON.stringify({ goal: goal.title, why: goal.why, finish_by: goal.by || 'no date', started: goal.since, milestones: goal.path, finished_so_far: finished, still_unfinished: open }) }],
+    schema: object({
+      path: list({ type: 'string' }),
+      focus: text('What this week is for'),
+      tasks: list(object({
+        title: text('Starts with a verb'),
+        due: text('YYYY-MM-DD within the next 7 days'),
+        minutes: { type: 'integer' },
+        notes: text('How to do it, or an empty string'),
+        category: { type: 'string', enum: [...ai.categories, 'None'] },
+      })),
     }),
   });
 }

@@ -22,23 +22,10 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
-// ---------- talking to the server ----------
+// ---------- showing changes (offline.js talks to the server) ----------
 
-async function api(path, body) {
-  let res;
-  try {
-    res = await fetch(`/api/${path}`, body === undefined ? {} : {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-    });
-  } catch {
-    throw new Error('No internet connection. Try again in a moment.');
-  }
-  const data = await res.json().catch(() => ({ error: 'The app did not answer properly. Try again.' }));
-  if (res.status === 401 && path !== 'login') showSignIn();
-  if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
-  return data;
-}
 function use(next) {
+  document.body.classList.remove('locked');
   state = next;
   render();
 }
@@ -82,7 +69,7 @@ function length(min) {
   return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min / 60} h`;
 }
 const clock = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
-const sum = (tasks) => tasks.reduce((n, t) => n + t.minutes, 0);
+const sum = (tasks) => tasks.reduce((n, t) => n + (state.likely[t.id] || t.minutes), 0);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // ---------- the list ----------
@@ -95,6 +82,10 @@ function render() {
     ? 'Write it however it comes out. Each thing becomes its own task.'
     : 'One task per line. Add the AI_KEY secret in Cloudflare to turn on the AI.';
   renderTop();
+  renderTop3();
+  renderHabits();
+  renderGoals();
+  renderWidgetBadge();
   renderPlan();
   renderFilter();
   renderList();
@@ -145,7 +136,10 @@ function taskItem(t) {
     else if (t.time) facts.push(`At ${t.time}`);
   }
   const lateDays = t.firstDue && !t.done ? -daysAway(t.firstDue) : 0;
-  facts.push(`${length(t.minutes)} to complete`);
+  const likely = !t.done && state.likely[t.id];
+  facts.push(`${length(t.minutes)} to complete${likely ? `, likely ${length(likely)}` : ''}`);
+  const goal = t.goalId && state.goals.find((g) => g.id === t.goalId);
+  if (goal) facts.push(`for “${goal.title}”`);
   if (t.spent) facts.push(`${length(t.spent)} spent`);
   if (t.repeat) facts.push(repeatName(t.repeat));
   if (t.category) facts.push(t.category);
@@ -197,6 +191,8 @@ function details(t) {
       state.timer?.id === t.id
         ? h('button', { className: 'plain', onclick: () => act('timer', { on: false }) }, 'Stop')
         : h('button', { className: 'plain', disabled: t.done, onclick: () => act('timer', { on: true, id: t.id }) }, 'Start')),
+    t.done ? null : h('div', { className: 'timer-field' }, 'Top 3 today',
+      h('button', { className: 'plain', 'data-key': `top-${t.id}`, 'aria-pressed': String(state.top.includes(t.id)), onclick: () => act('top', { id: t.id, on: !state.top.includes(t.id) }) }, state.top.includes(t.id) ? 'Take out' : 'Put in')),
     h('label', { className: 'wide' }, 'Notes', h('textarea', { rows: 2, value: t.notes, 'data-key': `notes-${t.id}`, onchange: save('notes') })),
     h('label', { className: 'wide' }, 'Add a step',
       h('input', { placeholder: 'Type a step and press Enter', 'data-key': `newstep-${t.id}`, onkeydown: (e) => {
@@ -286,16 +282,18 @@ $('composer').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = $('input').value.trim();
   if (!text || $('addButton').disabled) return;
+  const noteId = crypto.randomUUID();
   $('addButton').disabled = true;
   $('input').readOnly = true;
   $('addButton').textContent = state.aiReady ? 'Sorting…' : 'Adding…';
   try {
-    const next = state.aiReady ? await api('ai/capture', { text }) : await addPlain(text);
+    const next = state.aiReady ? await api('ai/capture', { text, _op: noteId }) : await addPlain(text);
     $('input').value = '';
     added(next);
   } catch (err) {
+    if (err.offline) { keepNote(noteId, text); $('input').value = ''; }
     // The text stays in the box, and can still be added without the AI.
-    toast(err.message, state.aiReady && { label: 'Add as written', run: async () => {
+    else toast(err.message, state.aiReady && { label: 'Add as written', run: async () => {
       try { const next = await addPlain(text); $('input').value = ''; grow($('input')); added(next); } catch (e2) { fail(e2); }
     } });
   }
@@ -352,13 +350,16 @@ $('closeChat').addEventListener('click', () => { document.body.classList.remove(
 // ---------- start, and keep every device in step ----------
 
 async function refresh() {
-  if (document.hidden) return;
+  if (document.hidden || refresh.running) return;
+  refresh.running = true;
   try {
+    if (box.queue.length) { const synced = await sync().catch(() => null); if (synced && !box.queue.length) use(synced); }
     const next = await api('state');
     const typing = document.activeElement?.closest?.('.details, #settings');
     if (!typing && (next.version !== state.version || next.today !== state.today || !$('week').hasChildNodes())) use(next);
     // Reminders follow the time zone this device is in.
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (tz && tz !== next.settings.tz && !refresh.told) { refresh.told = true; use(await api('settings', { tz })); }
-  } catch (err) { if (!state.today && err.status !== 401) toast(err.message); }
+    if (box.online) await sortNotes();
+  } catch (err) { if (!state.today && err.status !== 401) toast(err.message); } finally { refresh.running = false; }
 }

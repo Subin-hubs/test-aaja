@@ -22,12 +22,16 @@
   <p id="streak"></p>
   <nav aria-label="Pages">
     <a href="#tasks">Tasks</a>
+    <a href="#goals">Goals</a>
     <a href="#evening">Tonight</a>
     <a href="#week">Week</a>
   </nav>
+  <p id="offline" role="status" hidden></p>
   <div id="timer"></div>
 
   <div id="page-tasks">
+  <section id="top3" aria-label="Top 3 for today"></section>
+  <section class="habit-bar" aria-label="Habits for today"></section>
 
   <form id="composer" class="composer">
     <label for="input" class="hidden">New tasks</label>
@@ -38,10 +42,13 @@
     </div>
   </form>
 
+  <div id="notes"></div>
+
   <section id="plan" aria-label="Plan for today"></section>
   <div id="filter" role="group" aria-label="Show one category"></div>
   <div id="list"></div>
   </div>
+  <div id="goals" hidden></div>
   <div id="evening" hidden></div>
   <div id="week" hidden></div>
 </main>
@@ -81,7 +88,9 @@
 </dialog>
 
 <script src="/qrcode.js"></script>
+<script src="/offline.js"></script>
 <script src="/app.js"></script>
+<script src="/life.js"></script>
 <script src="/pages.js"></script>
 </body>
 </html>

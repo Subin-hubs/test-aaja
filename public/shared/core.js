@@ -2,9 +2,11 @@
 // Nothing here touches the network, so it is easy to read and test.
 // "now" is always { ms, date: 'YYYY-MM-DD', min: minutes since midnight } in the person's own time zone.
 
+import { habitsLeft, pace, realMinutes, topTasks } from './life.js';
+
 export const PRIORITIES = ['high', 'normal', 'low'];
 export const FIELDS = ['title', 'due', 'time', 'priority', 'minutes', 'notes', 'category', 'repeat'];
-const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+export const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 export const DEFAULT_SETTINGS = {
   tz: 'Asia/Kathmandu',
@@ -18,6 +20,7 @@ export const DEFAULT_SETTINGS = {
 
 export const emptyDb = () => ({
   nextId: 1, version: 1, tasks: [], plan: null, log: [], days: [], timer: null, sent: {}, review: null,
+  goals: [], habits: [], top: null,
   settings: structuredClone(DEFAULT_SETTINGS),
 });
 
@@ -38,7 +41,7 @@ export const toClock = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')
 const utc = (date) => new Date(`${date}T00:00:00Z`);
 const iso = (d) => d.toISOString().slice(0, 10);
 export const addDays = (date, n) => { const d = utc(date); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
-const weekday = (date) => utc(date).getUTCDay();
+export const weekday = (date) => utc(date).getUTCDay();
 export function length(min) {
   if (min < 60) return `${min} min`;
   return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min / 60} h`;
@@ -132,14 +135,19 @@ export function editTask(db, task, input, now, fields = FIELDS) {
   if (`${task.due} ${task.time}` !== when) setReminder(db, task, now);
   // A task moved to a later day leaves today's plan.
   if (db.plan && task.due > db.plan.date) dropFromPlan(db, task.id);
+  if (db.top && task.due > db.top.date) dropFromTop(db, task.id);
 }
 function dropFromPlan(db, id) {
   if (db.plan) db.plan.blocks = db.plan.blocks.filter((b) => b.id !== id);
+}
+function dropFromTop(db, id) {
+  if (db.top) db.top.ids = db.top.ids.filter((x) => x !== id);
 }
 export function removeTask(db, id) {
   db.tasks = db.tasks.filter((t) => t.id !== id);
   if (db.timer?.id === id) db.timer = null;
   dropFromPlan(db, id);
+  dropFromTop(db, id);
 }
 
 function firstDate(repeat, date) {
@@ -168,10 +176,12 @@ export function setDone(db, task, done, now) {
     task.done = true;
     task.doneAt = new Date(now.ms).toISOString();
     db.log.push({
-      id: task.id, title: task.title, category: task.category, date: now.date, minutes: task.minutes, spent: task.spent || 0,
+      id: task.id, title: task.title, category: task.category, date: now.date, minutes: task.minutes, spent: task.spent || 0, goalId: task.goalId,
       late: task.firstDue ? Math.round((utc(now.date) - utc(task.firstDue)) / 864e5) : 0,
     });
     db.log = db.log.slice(-1500);
+    const goal = db.goals.find((g) => g.id === task.goalId);
+    if (goal) goal.finished++;
     if (!db.days.includes(now.date)) db.days.push(now.date);
     if (task.repeat) {
       const next = addTask(db, { ...task, due: nextDate(task, now.date) }, now);
@@ -185,6 +195,8 @@ export function setDone(db, task, done, now) {
   task.doneAt = '';
   const at = db.log.findLastIndex((x) => x.id === task.id);
   const [entry] = at >= 0 ? db.log.splice(at, 1) : [];
+  const goal = db.goals.find((g) => g.id === task.goalId);
+  if (goal && goal.finished) goal.finished--;
   if (entry && !db.log.some((x) => x.date === entry.date)) db.days = db.days.filter((d) => d !== entry.date);
   if (task.nextTask) { // take back the repeat that finishing it created
     if (db.tasks.find((t) => t.id === task.nextTask && !t.done)) removeTask(db, task.nextTask);
@@ -213,12 +225,13 @@ export const plannable = (db, now) => openTasks(db).filter((t) => !(t.repeat && 
 // Used when there is no AI: oldest unfinished work first, then today, then what is important or due soon.
 export function simpleOrder(db, now) {
   const soon = addDays(now.date, 3);
+  const p = pace(db, now.date);
   const rank = (t) => (t.firstDue ? 0 : t.due && t.due <= now.date ? 1 : t.priority === 'high' ? 2 : 3);
   const why = ['It was left over, so clear it first.', 'It is due today.', 'It is important.', 'Its deadline is close.'];
   return plannable(db, now)
     .filter((t) => rank(t) < 3 || (t.due && t.due <= soon))
     .sort((a, b) => rank(a) - rank(b) || PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) || (a.due || '9').localeCompare(b.due || '9'))
-    .map((t) => ({ id: t.id, minutes: t.minutes, why: why[rank(t)] }));
+    .map((t) => ({ id: t.id, minutes: realMinutes(t, p), why: why[rank(t)] }));
 }
 
 function firstGap(blocks, from, minutes) {
@@ -236,10 +249,11 @@ function firstGap(blocks, from, minutes) {
 export function layOut(db, order, from, until, date) {
   const blocks = [];
   const seen = new Set();
+  const p = pace(db, date);
   const why = new Map(order.map((o) => [String(o.id), o.why]));
   for (const t of openTasks(db)) {
     if (t.due !== date || !t.time || toMin(t.time) < from) continue;
-    blocks.push({ id: t.id, start: toMin(t.time), minutes: t.minutes, why: why.get(t.id) || 'This one has a set time.' });
+    blocks.push({ id: t.id, start: toMin(t.time), minutes: realMinutes(t, p), why: why.get(t.id) || 'This one has a set time.' });
     seen.add(t.id);
   }
   for (const o of order) {
@@ -327,6 +341,11 @@ export function takeDue(db, now) {
       if (now.min - b.start < 15) taskNote(t, `Start: ${t.title}`, `Planned from ${toClock(b.start)} to ${toClock(b.start + b.minutes)}.`);
     }
   }
+  for (const x of habitsLeft(db, now.date)) {
+    if (!x.time || x.reminded === now.date || toMin(x.time) > now.min) continue;
+    x.reminded = now.date;
+    if (now.min - toMin(x.time) < 60) out.push({ kind: 'note', title: x.name, body: 'Time for your habit.', tag: `habit-${x.id}`, habitId: x.id, url: '/#goals' });
+  }
   for (const job of JOBS) {
     const at = toMin(db.settings[job]);
     if (!jobIsToday(db, job, now.date) || db.sent[job] === now.date || now.min < at) continue;
@@ -341,6 +360,7 @@ export function nextWake(db, now) {
   const mins = [1440];
   for (const job of JOBS) if (jobIsToday(db, job, now.date) && db.sent[job] !== now.date) mins.push(toMin(db.settings[job]));
   for (const t of openTasks(db)) if (waitsForReminder(t, now)) mins.push(remindMin(db, t));
+  for (const x of habitsLeft(db, now.date)) if (x.time && x.reminded !== now.date) mins.push(toMin(x.time));
   if (db.plan?.date === now.date) {
     for (const b of db.plan.blocks) {
       if (db.settings.startAlerts && waitsToStart(db, b)) mins.push(b.start);
@@ -360,11 +380,19 @@ export function jobNote(db, job, now) {
   const left = todaysTasks(db, now);
   if (job === 'morning') {
     const blocks = db.plan?.date === now.date ? db.plan.blocks.filter((b) => !find(db, b.id).done) : [];
+    const top = topTasks(db, now.date).filter((t) => !t.done);
+    if (top.length) {
+      const first = blocks[0] ? ` Start at ${toClock(blocks[0].start)} with ${find(db, blocks[0].id).title}.` : '';
+      return { title: `Today's top ${top.length === 1 ? 'task' : top.length}`, body: `${top.map((t) => t.title).join(', ')}.${first}`, tag: 'day', url: '/' };
+    }
     if (!blocks.length) return { title: 'Nothing planned today', body: 'Add a task if something comes up.', tag: 'day', url: '/' };
     return { title: `Your day is planned: ${plural(blocks.length, 'task')}`, body: `First, ${toClock(blocks[0].start)}: ${find(db, blocks[0].id).title}. About ${length(blocks.reduce((n, b) => n + b.minutes, 0))} in all.`, tag: 'day', url: '/' };
   }
   if (job === 'evening') {
-    if (left.length) return { title: `${plural(left.length, 'task')} to finish tonight`, body: `${names(left)}. About ${total(left)}. Tap to choose what to do and what can wait.`, tag: 'day', url: '/#evening' };
+    const habits = habitsLeft(db, now.date).map((x) => x.name);
+    const also = habits.length ? ` Habits left: ${habits.join(', ')}.` : '';
+    if (left.length) return { title: `${plural(left.length, 'task')} to finish tonight`, body: `${names(left)}. About ${total(left)}. Tap to choose what to do and what can wait.${also}`, tag: 'day', url: '/#evening' };
+    if (habits.length) return { title: `${plural(habits.length, 'habit')} left today`, body: `${habits.join(', ')}. Your tasks are done.`, tag: 'day', url: '/#evening' };
     const s = streak(db, now.date);
     return s.today ? { title: 'Everything is done today', body: `That makes ${plural(s.now, 'day')} in a row.`, tag: 'day', url: '/#week' } : null;
   }
@@ -409,4 +437,35 @@ export function review(db, date) {
     stuck: openTasks(db).filter((t) => t.firstDue && t.firstDue < date).sort((a, b) => a.firstDue.localeCompare(b.firstDue)).slice(0, 5)
       .map((t) => ({ id: t.id, title: t.title, days: Math.round((utc(date) - utc(t.firstDue)) / 864e5) })),
   };
+}
+
+// The reminders for the rest of today and tomorrow, so a phone can set them in advance and
+// ring without internet. Tags match the ones takeDue uses.
+export function upcoming(db, now) {
+  const out = [];
+  const tomorrow = addDays(now.date, 1);
+  const minuteStart = now.ms - (now.ms % 60000);
+  const add = (day, min, tag, title, body) => {
+    const at = minuteStart + (day * 1440 + min - now.min) * 60000;
+    if (at > now.ms) out.push({ at, tag, title, body });
+  };
+  for (const t of openTasks(db)) {
+    if (t.snoozeUntil > now.ms) out.push({ at: t.snoozeUntil, tag: `task-${t.id}`, title: t.title, body: 'Time to do this.' });
+    if (waitsForReminder(t, now)) add(0, remindMin(db, t), `task-${t.id}`, t.title, `At ${t.time}. It takes about ${length(t.minutes)}.`);
+    if (t.time && t.due === tomorrow) add(1, toMin(t.time) - db.settings.lead, `task-${t.id}`, t.title, `At ${t.time}. It takes about ${length(t.minutes)}.`);
+  }
+  if (db.settings.startAlerts && db.plan?.date === now.date) {
+    for (const b of db.plan.blocks) if (waitsToStart(db, b)) add(0, b.start, `task-${b.id}`, `Start: ${find(db, b.id).title}`, `Planned from ${toClock(b.start)} to ${toClock(b.start + b.minutes)}.`);
+  }
+  for (const [day, date] of [now.date, tomorrow].entries()) {
+    for (const x of habitsLeft(db, date)) if (x.time) add(day, toMin(x.time), `habit-${x.id}`, x.name, 'Time for your habit.');
+    const s = db.settings;
+    if (!(day === 0 && db.sent.morning === date)) add(day, toMin(s.morning), 'day', 'Good morning', 'Open Aaja to see your plan for today.');
+    for (const job of ['evening', 'night']) {
+      const note = day === 0 ? jobNote(db, job, now) : { title: job === 'evening' ? 'Evening check' : 'Last call', body: job === 'evening' ? 'See what is left to finish tonight.' : 'Anything unfinished moves to tomorrow.' };
+      if (note && !(day === 0 && db.sent[job] === date)) add(day, toMin(s[job]), 'day', note.title, note.body);
+    }
+    if (weekday(date) === s.weeklyDay) add(day, toMin(s.weekly), 'week', 'Your week', 'Open Aaja to see how the week went.');
+  }
+  return out.sort((a, b) => a.at - b.at).slice(0, 40); // iPhone keeps at most 64 per app
 }
