@@ -221,8 +221,7 @@ summary { cursor: pointer; color: var(--tint); font-size: 15px; }
 .on-left #openChat { right: auto; left: 24px; }
 #openChat.dragging { cursor: grabbing; transform: scale(1.12); opacity: 1; transition: none; }
 .chat-open #openChat, .locked #openChat { display: none; }
-/* --keyboard is how much of the screen the phone's keyboard covers. */
-aside { display: none; position: fixed; z-index: 4; right: 24px; bottom: max(24px, calc(var(--keyboard, 0px) + 10px)); width: min(400px, calc(100vw - 24px)); height: min(580px, calc(100dvh - var(--keyboard, 0px) - 40px)); flex-direction: column; border-radius: 32px; padding: 14px; transform-origin: 90% 100%; }
+aside { display: none; position: fixed; z-index: 4; right: 24px; bottom: 24px; width: min(400px, calc(100vw - 24px)); height: min(580px, calc(100dvh - 40px)); flex-direction: column; border-radius: 32px; padding: 14px; transform-origin: 90% 100%; }
 .on-left aside { right: auto; left: 24px; transform-origin: 10% 100%; }
 .chat-open aside { display: flex; animation: pop .32s cubic-bezier(.2, 1.25, .4, 1); }
 @keyframes pop { from { opacity: 0; transform: scale(.8); } }
@@ -290,7 +289,7 @@ dialog .button-row .plain, dialog .button-row .main-button { padding: 11px 18px;
   #openChat { right: 16px; bottom: max(14px, calc(env(safe-area-inset-bottom) - 8px)); }
   .undocked #openChat { bottom: auto; }
   .on-left #openChat { left: 16px; }
-  aside, .on-left aside { left: 10px; right: 10px; width: auto; bottom: max(14px, calc(var(--keyboard, 0px) + 8px)); height: min(480px, calc(100dvh - var(--keyboard, 0px) - 70px)); }
+  aside, .on-left aside { left: 10px; right: 10px; width: auto; bottom: 14px; height: min(480px, calc(100dvh - 70px)); }
   #toast { bottom: calc(max(14px, env(safe-area-inset-bottom) - 8px) + 74px); width: calc(100vw - 32px); }
   div.details { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .slot { grid-template-columns: 42px 4px auto minmax(0, 1fr) auto; gap: 0 10px; padding: 6px 10px 6px 8px; }

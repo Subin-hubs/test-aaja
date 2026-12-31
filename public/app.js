@@ -416,11 +416,31 @@ addEventListener('resize', placeButton);
   button.addEventListener('pointercancel', drop);
   button.addEventListener('click', () => { if (!moved) openChat(); moved = false; });
 }
-// Keeps the chat window above the phone's keyboard.
-window.visualViewport?.addEventListener('resize', () => {
-  const covered = Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop);
-  document.body.style.setProperty('--keyboard', `${covered > 80 ? Math.round(covered) : 0}px`);
-});
+// Keeps the chat window inside the part of the screen the keyboard leaves free.
+// iPhone also slides the whole page when the keyboard opens, by an amount that changes along the
+// way, so the window is placed by where the visible part really is, each time it moves.
+{
+  const view = window.visualViewport;
+  const panel = $('chat');
+  let full = 0;
+  let width = 0;
+  const fit = () => {
+    if (width !== innerWidth) { width = innerWidth; full = 0; } // turned sideways: measure again
+    full = Math.max(full, view.height);
+    const keyboard = document.activeElement === $('chatInput') && view.height < full - 120;
+    if (!keyboard) { panel.removeAttribute('style'); return; }
+    const height = Math.min(480, view.height - 16);
+    Object.assign(panel.style, { height: `${height}px`, top: `${view.offsetTop + view.height - height - 8}px`, bottom: 'auto' });
+    $('messages').scrollTop = $('messages').scrollHeight;
+  };
+  if (view) {
+    fit();
+    view.addEventListener('resize', fit);
+    view.addEventListener('scroll', fit);
+    $('chatInput').addEventListener('focus', fit);
+    $('chatInput').addEventListener('blur', () => setTimeout(fit, 50));
+  }
+}
 
 // ---------- start, and keep every device in step ----------
 
